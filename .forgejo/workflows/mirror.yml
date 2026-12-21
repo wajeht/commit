@@ -1,0 +1,37 @@
+name: Public mirror
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the exact commit without checking out files
+        run: |
+          set -eu
+          git init --bare -q mirror.git
+          git -C mirror.git -c credential.helper='!f() { echo username=x-access-token; echo "password=$FORGEJO_TOKEN"; }; f' \
+            fetch --no-tags "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git" "$FORGEJO_SHA"
+          test "$(git -C mirror.git rev-parse FETCH_HEAD)" = "$FORGEJO_SHA"
+          test -z "$(git -C mirror.git ls-tree -r --name-only FETCH_HEAD .github/workflows)"
+
+      - name: Fast-forward only the public main branch
+        env:
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+        run: |
+          set -eu
+          test "$FORGEJO_REPOSITORY" = "wajeht/commit"
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          umask 077
+          printf '%s\n' "$MIRROR_SSH_KEY" > "$dir/key"
+          unset MIRROR_SSH_KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -F /dev/null -i $dir/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts"
+          git -C mirror.git push --no-follow-tags git@github.com:wajeht/commit.git "$FORGEJO_SHA:refs/heads/main"
