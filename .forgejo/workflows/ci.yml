@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  APP_PORT: "80"
+  APP_ENV: testing
+
+jobs:
+  check:
+    name: Test and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+    steps:
+      - name: Check out the exact commit
+        run: |
+          test ! -S /var/run/docker.sock
+          git init -q
+          git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
+          git -c credential.helper='!f() { echo username=x-access-token; echo "password=$FORGEJO_TOKEN"; }; f' \
+            fetch --depth=1 origin "$FORGEJO_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Install the CLI test dependency
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends jq
+      - run: go test ./...
+      - name: Check Go formatting
+        run: |
+          if [ -n "$(gofmt -l .)" ]; then
+            gofmt -d .
+            exit 1
+          fi
+      - name: Build without a Docker socket
+        uses: docker://ghcr.io/osscontainertools/kaniko:v1.29.3-debug@sha256:b9229ece04c20943b9e18b01d7d9872ad65dcc633681a5109022f65b545c02a9
+        with:
+          args: >-
+            --context=dir://. --dockerfile=Dockerfile
+            --destination=git.jaw.dev/wajeht/commit:${{ forgejo.sha }}
+            --no-push --tar-path=image.tar
+      - name: Publish the tested image
+        if: forgejo.event_name == 'push' && forgejo.ref == 'refs/heads/main'
+        uses: docker://quay.io/skopeo/stable:latest@sha256:8c6726c8cf7c793727c2924b3907e9b6c5b05f4ca7305117b5f602cf99e9210e
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        with:
+          entrypoint: /bin/sh
+          args: .forgejo/publish.sh

@@ -37,3 +37,4 @@ favicon
 # Test coverage files
 *.coverprofile
 coverage.out
+.forgejo
