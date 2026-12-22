@@ -38,3 +38,4 @@ favicon
 *.coverprofile
 coverage.out
 .forgejo
+.env.sops
